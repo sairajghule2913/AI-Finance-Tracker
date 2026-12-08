@@ -1,6 +1,6 @@
 # AI Finance Tracker
 
-A full-stack personal finance tracker built with the MERN stack (MongoDB, Express, React, Node.js).
+A full-stack personal finance tracker built with React, Node.js, Express, and Supabase (PostgreSQL).
 
 ## Features
 - User signup & login with JWT authentication
@@ -13,21 +13,25 @@ A full-stack personal finance tracker built with the MERN stack (MongoDB, Expres
 
 ## Tech Stack
 - **Frontend:** React, Vite, CSS
-- **Backend:** Node.js, Express, Mongoose, JWT, bcryptjs
-- **Database:** MongoDB Atlas
+- **Backend:** Node.js, Express, JWT, bcryptjs
+- **Database:** Supabase (PostgreSQL)
 
 ## Run Locally
 
-1. **Backend setup:**
+1. **Supabase database setup:**
+   - Create a free project on [Supabase](https://supabase.com)
+   - Open **SQL Editor** and run the SQL in `server/schema.sql`
+
+2. **Backend setup:**
    ```bash
    cd server
    npm install
    cp .env.example .env
-   # Add your MONGODB_URI and JWT_SECRET in .env
+   # Add SUPABASE_URL, SUPABASE_KEY, and JWT_SECRET in .env
    npm run dev
    ```
 
-2. **Frontend setup:**
+3. **Frontend setup:**
    ```bash
    cd client
    npm install

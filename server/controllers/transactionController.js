@@ -1,4 +1,14 @@
-const Transaction = require("../models/Transaction");
+const supabase = require("../config/supabase");
+
+const formatTransaction = (t) => ({
+  id: t.id,
+  type: t.type,
+  category: t.category,
+  amount: Number(t.amount),
+  description: t.description || "",
+  date: t.date,
+  createdAt: t.created_at,
+});
 
 // Add transaction
 const addTransaction = async (req, res) => {
@@ -24,18 +34,24 @@ const addTransaction = async (req, res) => {
       });
     }
 
-    const transaction = await Transaction.create({
-      user: req.user.id,
-      type,
-      category: category.trim(),
-      amount: numericAmount,
-      description: description ? description.trim() : "",
-      date: date || Date.now(),
-    });
+    const { data: transaction, error } = await supabase
+      .from("transactions")
+      .insert({
+        user_id: req.user.id,
+        type,
+        category: category.trim(),
+        amount: numericAmount,
+        description: description ? description.trim() : "",
+        date: date ? new Date(date).toISOString() : new Date().toISOString(),
+      })
+      .select("*")
+      .single();
+
+    if (error) throw error;
 
     res.status(201).json({
       message: "Transaction added successfully",
-      transaction,
+      transaction: formatTransaction(transaction),
     });
   } catch (error) {
     res.status(500).json({
@@ -49,32 +65,38 @@ const addTransaction = async (req, res) => {
 const getTransactions = async (req, res) => {
   try {
     const { type, category, search, month } = req.query;
-    const filter = { user: req.user.id };
+
+    let query = supabase
+      .from("transactions")
+      .select("*")
+      .eq("user_id", req.user.id)
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false });
 
     if (type && ["income", "expense"].includes(type)) {
-      filter.type = type;
+      query = query.eq("type", type);
     }
 
     if (category && category !== "all") {
-      filter.category = category;
+      query = query.eq("category", category);
     }
 
     if (month) {
       const start = new Date(`${month}-01T00:00:00.000Z`);
       const end = new Date(start);
       end.setUTCMonth(end.getUTCMonth() + 1);
-      filter.date = { $gte: start, $lt: end };
+      query = query.gte("date", start.toISOString()).lt("date", end.toISOString());
     }
 
-    if (search) {
-      const regex = new RegExp(search.trim(), "i");
-      filter.$or = [{ category: regex }, { description: regex }];
+    if (search && search.trim()) {
+      const term = search.trim();
+      query = query.or(`category.ilike.%${term}%,description.ilike.%${term}%`);
     }
 
-    const transactions = await Transaction.find(filter).sort({
-      date: -1,
-      createdAt: -1,
-    });
+    const { data, error } = await query;
+    if (error) throw error;
+
+    const transactions = (data || []).map(formatTransaction);
 
     res.status(200).json({
       count: transactions.length,
@@ -91,9 +113,12 @@ const getTransactions = async (req, res) => {
 // Dashboard summary for logged-in user
 const getSummary = async (req, res) => {
   try {
-    const transactions = await Transaction.find({
-      user: req.user.id,
-    });
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("type, category, amount, date")
+      .eq("user_id", req.user.id);
+
+    if (error) throw error;
 
     let totalIncome = 0;
     let totalExpense = 0;
@@ -106,7 +131,8 @@ const getSummary = async (req, res) => {
       now.getMonth() + 1
     ).padStart(2, "0")}`;
 
-    transactions.forEach((t) => {
+    (data || []).forEach((t) => {
+      const amount = Number(t.amount);
       const d = new Date(t.date);
       const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(
         2,
@@ -118,15 +144,15 @@ const getSummary = async (req, res) => {
       }
 
       if (t.type === "income") {
-        totalIncome += t.amount;
-        monthlyMap[monthKey].income += t.amount;
+        totalIncome += amount;
+        monthlyMap[monthKey].income += amount;
       } else if (t.type === "expense") {
-        totalExpense += t.amount;
-        monthlyMap[monthKey].expense += t.amount;
-        categoryTotals[t.category] = (categoryTotals[t.category] || 0) + t.amount;
+        totalExpense += amount;
+        monthlyMap[monthKey].expense += amount;
+        categoryTotals[t.category] = (categoryTotals[t.category] || 0) + amount;
 
         if (monthKey === currentMonthKey) {
-          currentMonthExpense += t.amount;
+          currentMonthExpense += amount;
         }
       }
     });
@@ -159,16 +185,7 @@ const getSummary = async (req, res) => {
 const updateTransaction = async (req, res) => {
   try {
     const { type, category, amount, description, date } = req.body;
-    const transaction = await Transaction.findOne({
-      _id: req.params.id,
-      user: req.user.id,
-    });
-
-    if (!transaction) {
-      return res.status(404).json({
-        message: "Transaction not found",
-      });
-    }
+    const updates = {};
 
     if (type) {
       if (!["income", "expense"].includes(type)) {
@@ -176,11 +193,11 @@ const updateTransaction = async (req, res) => {
           message: "Type must be income or expense",
         });
       }
-      transaction.type = type;
+      updates.type = type;
     }
 
     if (category) {
-      transaction.category = category.trim();
+      updates.category = category.trim();
     }
 
     if (amount !== undefined) {
@@ -190,22 +207,36 @@ const updateTransaction = async (req, res) => {
           message: "Amount must be greater than 0",
         });
       }
-      transaction.amount = numericAmount;
+      updates.amount = numericAmount;
     }
 
     if (description !== undefined) {
-      transaction.description = description.trim();
+      updates.description = description.trim();
     }
 
     if (date) {
-      transaction.date = date;
+      updates.date = new Date(date).toISOString();
     }
 
-    await transaction.save();
+    const { data: transaction, error } = await supabase
+      .from("transactions")
+      .update(updates)
+      .eq("id", req.params.id)
+      .eq("user_id", req.user.id)
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw error;
+
+    if (!transaction) {
+      return res.status(404).json({
+        message: "Transaction not found",
+      });
+    }
 
     res.status(200).json({
       message: "Transaction updated successfully",
-      transaction,
+      transaction: formatTransaction(transaction),
     });
   } catch (error) {
     res.status(500).json({
@@ -218,18 +249,21 @@ const updateTransaction = async (req, res) => {
 // Delete one transaction of the logged-in user
 const deleteTransaction = async (req, res) => {
   try {
-    const transaction = await Transaction.findOne({
-      _id: req.params.id,
-      user: req.user.id,
-    });
+    const { data, error } = await supabase
+      .from("transactions")
+      .delete()
+      .eq("id", req.params.id)
+      .eq("user_id", req.user.id)
+      .select("id")
+      .maybeSingle();
 
-    if (!transaction) {
+    if (error) throw error;
+
+    if (!data) {
       return res.status(404).json({
         message: "Transaction not found",
       });
     }
-
-    await transaction.deleteOne();
 
     res.status(200).json({
       message: "Transaction deleted successfully",

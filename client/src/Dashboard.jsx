@@ -180,7 +180,7 @@ function Dashboard({ user, token, onLogout, onUserUpdate }) {
   };
 
   const handleEditClick = (t) => {
-    setEditingId(t._id);
+    setEditingId(t.id);
     setForm({
       type: t.type,
       category: t.category,
@@ -629,7 +629,7 @@ function Dashboard({ user, token, onLogout, onUserUpdate }) {
                 </thead>
                 <tbody>
                   {transactions.map((t) => (
-                    <tr key={t._id}>
+                    <tr key={t.id}>
                       <td>{new Date(t.date).toLocaleDateString("en-IN")}</td>
                       <td>
                         <span className={`type-badge ${t.type}`}>{t.type}</span>
@@ -655,7 +655,7 @@ function Dashboard({ user, token, onLogout, onUserUpdate }) {
                         <button
                           type="button"
                           className="btn-small btn-danger"
-                          onClick={() => handleDeleteClick(t._id)}
+                          onClick={() => handleDeleteClick(t.id)}
                         >
                           Delete
                         </button>

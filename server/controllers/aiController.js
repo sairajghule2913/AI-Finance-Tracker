@@ -1,5 +1,4 @@
-const Transaction = require("../models/Transaction");
-const User = require("../models/user");
+const supabase = require("../config/supabase");
 
 const CATEGORY_KEYWORDS = {
   Food: ["food", "swiggy", "zomato", "lunch", "dinner", "breakfast", "coffee", "tea", "grocery", "groceries", "restaurant", "pizza", "burger", "snacks"],
@@ -25,16 +24,17 @@ const buildStats = (transactions, monthlyBudget = 0) => {
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 
   transactions.forEach((t) => {
+    const amount = Number(t.amount);
     const d = new Date(t.date);
     const monthKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 
     if (t.type === "income") {
-      totalIncome += t.amount;
+      totalIncome += amount;
     } else {
-      totalExpense += t.amount;
-      categoryTotals[t.category] = (categoryTotals[t.category] || 0) + t.amount;
+      totalExpense += amount;
+      categoryTotals[t.category] = (categoryTotals[t.category] || 0) + amount;
       if (monthKey === currentMonth) {
-        currentMonthExpense += t.amount;
+        currentMonthExpense += amount;
       }
     }
   });
@@ -125,15 +125,34 @@ const generateRuleBasedInsights = (stats, count) => {
   return insights;
 };
 
+const fetchUserAndTransactions = async (userId) => {
+  const [txResult, userResult] = await Promise.all([
+    supabase
+      .from("transactions")
+      .select("type, category, amount, description, date")
+      .eq("user_id", userId)
+      .order("date", { ascending: false }),
+    supabase
+      .from("users")
+      .select("monthly_budget, name")
+      .eq("id", userId)
+      .maybeSingle(),
+  ]);
+
+  if (txResult.error) throw txResult.error;
+  if (userResult.error) throw userResult.error;
+
+  return {
+    transactions: txResult.data || [],
+    monthlyBudget: Number(userResult.data?.monthly_budget || 0),
+  };
+};
+
 // GET /api/ai/insights
 const getInsights = async (req, res) => {
   try {
-    const [transactions, user] = await Promise.all([
-      Transaction.find({ user: req.user.id }).sort({ date: -1 }),
-      User.findById(req.user.id).select("monthlyBudget name"),
-    ]);
-
-    const stats = buildStats(transactions, user?.monthlyBudget || 0);
+    const { transactions, monthlyBudget } = await fetchUserAndTransactions(req.user.id);
+    const stats = buildStats(transactions, monthlyBudget);
 
     if (transactions.length > 0 && process.env.GEMINI_API_KEY) {
       const prompt = `You are a concise student-friendly personal finance assistant. Currency is INR (₹).
@@ -173,21 +192,11 @@ const askAssistant = async (req, res) => {
       return res.status(400).json({ message: "Please enter a question" });
     }
 
-    const [transactions, user] = await Promise.all([
-      Transaction.find({ user: req.user.id }).sort({ date: -1 }),
-      User.findById(req.user.id).select("monthlyBudget name"),
-    ]);
-
-    const stats = buildStats(transactions, user?.monthlyBudget || 0);
+    const { transactions, monthlyBudget } = await fetchUserAndTransactions(req.user.id);
+    const stats = buildStats(transactions, monthlyBudget);
 
     if (process.env.GEMINI_API_KEY) {
-      const recent = transactions.slice(0, 15).map((t) => ({
-        type: t.type,
-        category: t.category,
-        amount: t.amount,
-        description: t.description,
-        date: t.date,
-      }));
+      const recent = transactions.slice(0, 15);
       const prompt = `You are a helpful personal finance assistant. Currency is INR (₹).
 Summary: Income ₹${stats.totalIncome}, Expense ₹${stats.totalExpense}, Balance ₹${stats.balance}, Monthly Budget ₹${stats.monthlyBudget}, Spent this month ₹${stats.currentMonthExpense}.
 Category totals: ${JSON.stringify(stats.categoryTotals)}.

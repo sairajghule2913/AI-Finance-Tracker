@@ -1,12 +1,19 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const User = require("../models/user");
+const supabase = require("../config/supabase");
 
 const createToken = (userId) => {
   return jwt.sign({ id: userId }, process.env.JWT_SECRET, {
     expiresIn: "7d",
   });
 };
+
+const formatUser = (user) => ({
+  id: user.id,
+  name: user.name,
+  email: user.email,
+  monthlyBudget: Number(user.monthly_budget || 0),
+});
 
 // Signup
 const registerUser = async (req, res) => {
@@ -26,7 +33,12 @@ const registerUser = async (req, res) => {
     }
 
     const cleanEmail = email.toLowerCase().trim();
-    const existingUser = await User.findOne({ email: cleanEmail });
+
+    const { data: existingUser } = await supabase
+      .from("users")
+      .select("id")
+      .eq("email", cleanEmail)
+      .maybeSingle();
 
     if (existingUser) {
       return res.status(400).json({
@@ -36,23 +48,24 @@ const registerUser = async (req, res) => {
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
-    const user = await User.create({
-      name: name.trim(),
-      email: cleanEmail,
-      password: hashedPassword,
-    });
+    const { data: user, error } = await supabase
+      .from("users")
+      .insert({
+        name: name.trim(),
+        email: cleanEmail,
+        password: hashedPassword,
+      })
+      .select("id, name, email, monthly_budget")
+      .single();
 
-    const token = createToken(user._id);
+    if (error) throw error;
+
+    const token = createToken(user.id);
 
     res.status(201).json({
       message: "User registered successfully",
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        monthlyBudget: user.monthlyBudget,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(500).json({
@@ -74,7 +87,14 @@ const loginUser = async (req, res) => {
     }
 
     const cleanEmail = email.toLowerCase().trim();
-    const user = await User.findOne({ email: cleanEmail });
+
+    const { data: user, error } = await supabase
+      .from("users")
+      .select("id, name, email, password, monthly_budget")
+      .eq("email", cleanEmail)
+      .maybeSingle();
+
+    if (error) throw error;
 
     if (!user) {
       return res.status(401).json({
@@ -90,17 +110,12 @@ const loginUser = async (req, res) => {
       });
     }
 
-    const token = createToken(user._id);
+    const token = createToken(user.id);
 
     res.status(200).json({
       message: "Login successful",
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        monthlyBudget: user.monthlyBudget,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(500).json({
@@ -113,7 +128,13 @@ const loginUser = async (req, res) => {
 // Protected profile route
 const getProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("-password");
+    const { data: user, error } = await supabase
+      .from("users")
+      .select("id, name, email, monthly_budget")
+      .eq("id", req.user.id)
+      .maybeSingle();
+
+    if (error) throw error;
 
     if (!user) {
       return res.status(404).json({
@@ -122,12 +143,7 @@ const getProfile = async (req, res) => {
     }
 
     res.status(200).json({
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        monthlyBudget: user.monthlyBudget,
-      },
+      user: formatUser(user),
     });
   } catch (error) {
     res.status(500).json({
@@ -148,11 +164,14 @@ const updateBudget = async (req, res) => {
       });
     }
 
-    const user = await User.findByIdAndUpdate(
-      req.user.id,
-      { monthlyBudget: budget },
-      { new: true }
-    ).select("-password");
+    const { data: user, error } = await supabase
+      .from("users")
+      .update({ monthly_budget: budget })
+      .eq("id", req.user.id)
+      .select("id, monthly_budget")
+      .maybeSingle();
+
+    if (error) throw error;
 
     if (!user) {
       return res.status(404).json({
@@ -162,7 +181,7 @@ const updateBudget = async (req, res) => {
 
     res.status(200).json({
       message: "Budget updated",
-      monthlyBudget: user.monthlyBudget,
+      monthlyBudget: Number(user.monthly_budget || 0),
     });
   } catch (error) {
     res.status(500).json({
